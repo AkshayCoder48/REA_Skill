@@ -1,0 +1,50 @@
+name: Onyx upstream sync
+
+# Weekly (and manual) synchronization with the upstream REA_Skill
+# repository. Never silently discards local modifications: the merge is
+# --no-ff and the job FAILS (leaving the branch untouched) on any conflict
+# so a maintainer resolves it by hand.
+
+on:
+  schedule:
+    - cron: "0 4 * * 1" # every Monday 04:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: onyx-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (full history — history is part of the attribution)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Add upstream remote
+        run: |
+          git remote add upstream https://github.com/smartworldarafath/REA_Skill.git
+          git fetch upstream main
+          echo "UPSTREAM_SHA=$(git rev-parse upstream/main)" >> "$GITHUB_ENV"
+          echo "UPSTREAM_MSG=$(git log -1 --pretty=%s upstream/main)" >> "$GITHUB_ENV"
+
+      - name: Merge upstream (never rebase, never force)
+        run: |
+          git config user.name "onyx-sync-bot"
+          git config user.email "actions@github.com"
+          git merge --no-ff upstream/main -m "chore(sync): merge upstream REA_Skill @ $UPSTREAM_SHA ($UPSTREAM_MSG)" \
+            || { echo "::error::Merge conflict with upstream — NOT discarding local modifications. Resolve by hand: git checkout main && git merge upstream/main"; exit 1; }
+
+      - name: Preserve attribution check
+        run: |
+          test -f LICENSE || { echo "::error::LICENSE missing after merge — attribution must be preserved"; exit 1; }
+          test -f ONYX.md || { echo "::error::ONYX.md (attribution record) missing after merge"; exit 1; }
+
+      - name: Push (only on a clean merge)
+        run: git push origin main
